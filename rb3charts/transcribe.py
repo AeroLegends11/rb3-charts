@@ -102,8 +102,11 @@ def pitched(path, instrument, threshold, log, source_label=None, refine_articula
     return result
 
 
-def _focus_band_guitar_candidates(events,times,midi_f0,voiced,beat_period=None):
-    """Resolve ambiguous guitar candidates against a stable monophonic contour."""
+def _focus_band_guitar_candidates(events,times,midi_f0,voiced,beat_period=None,low=40,high=84,monophonic=False):
+    """Resolve ambiguous candidates against a stable monophonic contour.
+
+    ``monophonic`` (Band bass) never preserves simultaneous pitches as a chord.
+    """
     rows=sorted((dict(event) for event in events),key=lambda event:(event["start"],event["pitch"]))
     groups=[]
     for event in rows:
@@ -128,7 +131,7 @@ def _focus_band_guitar_candidates(events,times,midi_f0,voiced,beat_period=None):
         if guide is not None and selected:
             recent=[event["pitch"] for event in selected[-16:]]
             center=float(np.median(recent))
-            octaves=[guide+12*offset for offset in range(-4,5) if 40<=guide+12*offset<=84]
+            octaves=[guide+12*offset for offset in range(-4,5) if low<=guide+12*offset<=high]
             anchored=min(octaves,key=lambda pitch:abs(pitch-center))
             if anchored!=guide:
                 guide=anchored
@@ -138,11 +141,14 @@ def _focus_band_guitar_candidates(events,times,midi_f0,voiced,beat_period=None):
             # Preserve a strongly supported real chord. Distorted harmonics in
             # the stem usually arrive as a cluster of weaker candidates.
             strong=[event for event in group if event["confidence"]>=.58]
-            if len(strong)>=2:
+            if len(strong)>=2 and not monophonic:
                 selected.extend(group)
                 continue
             if guide is not None:
                 chosen=min(group,key=lambda event:(abs(event["pitch"]-guide),-event["confidence"]))
+            elif monophonic:
+                strongest=max(event["confidence"] for event in group)
+                chosen=min((event for event in group if event["confidence"]>=strongest*.75),key=lambda event:event["pitch"])
             else:
                 chosen=max(group,key=lambda event:event["confidence"])
             chosen=dict(chosen)
@@ -218,6 +224,23 @@ def band_guitar_lead_events(path,events,beat_period=None):
     report.update(outlier_report)
     report["retained"]=len(focused)
     return focused,report
+
+def band_bass_events(path,events,beat_period=None):
+    """Apply the lead-guitar voice focus to Band bass: one low fundamental per attack."""
+    import librosa
+    if not events:return events,{"candidates":0,"retained":0}
+    y,sr=librosa.load(path,sr=22050,mono=True)
+    low,high=28,67
+    f0,voiced,_=librosa.pyin(y,fmin=librosa.midi_to_hz(low),fmax=librosa.midi_to_hz(high),
+                             sr=sr,frame_length=2048,hop_length=256,fill_na=np.nan)
+    times=librosa.times_like(f0,sr=sr,hop_length=256)
+    midi_f0=librosa.hz_to_midi(f0)
+    focused,report=_focus_band_guitar_candidates(events,times,midi_f0,voiced,beat_period,low,high,True)
+    focused,outlier_report=_filter_sequential_lead_outliers(focused,beat_period)
+    report.update(outlier_report)
+    report["retained"]=len(focused)
+    return focused,report
+
 
 def electronic_lead_events(source_events, beat_period=None):
     """Choose a playable lead line from synth, piano and guitar candidates.

@@ -438,3 +438,26 @@ def test_fast_hard_reduction_breaks_long_eighth_note_runs():
     hard=reductions(expert,"guitar",tempo)["hard"]
     assert len(hard)==12
     assert all(note.lanes!=(0,4) for note in hard)
+
+
+def test_band_bass_focus_collapses_chord_to_low_fundamental():
+    times=np.arange(0,1,.01)
+    midi=np.full_like(times,40.0)
+    voiced=np.ones_like(times,dtype=bool)
+    events=[
+        {"start":.20,"end":.50,"pitch":40,"confidence":.70,"source_id":"a","source":"bass"},
+        {"start":.20,"end":.50,"pitch":47,"confidence":.66,"source_id":"b","source":"bass"},
+        {"start":.60,"end":.80,"pitch":52,"confidence":.50,"source_id":"c","source":"bass"},
+    ]
+    result,_=_focus_band_guitar_candidates(events,times,midi,voiced,.375,28,67,True)
+    assert [event["pitch"] for event in result]==[40,40]
+
+
+def test_bass_contour_holds_lane_for_same_pitch_and_caps_fast_jumps():
+    from rb3charts.phrases import author_bass_contour
+    tempo=TempoMap([i*.5 for i in range(20)])
+    notes=[Note(0,.2,(2,),1,"a",40),Note(.5,.7,(3,),1,"b",40),
+           Note(1.0,1.2,(1,),1,"c",43),Note(1.1,1.2,(4,),1,"d",50)]
+    result,report=author_bass_contour(notes,tempo)
+    assert [n.lanes[0] for n in result]==[2,2,2,4]
+    assert report["same_pitch_held"]==1 and report["direction_fixed"]==1

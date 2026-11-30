@@ -280,3 +280,35 @@ def author_guitar_phrases(notes, tempo):
                     "continuity_summary": continuity_summary,
                     "phrases": phrase_report, "short_tails_removed": tails,
                     "notes_added": 0, "notes_removed": 0}
+
+
+def author_bass_contour(notes, tempo):
+    """Keep single-note Band bass lanes consistent with the pitch contour.
+
+    Same pitch holds its lane, a rising pitch never moves to a lower lane (and
+    the reverse), and jumps between attacks under 0.3 beats are capped at two
+    lanes. Only violating notes change; chords and rests are untouched.
+    """
+    result=[replace(note) for note in notes]
+    report={"notes":len(result),"same_pitch_held":0,"direction_fixed":0,"jumps_capped":0}
+    previous=None
+    for note in result:
+        if len(note.lanes)!=1:
+            previous=None
+            continue
+        lane=note.lanes[0]
+        if previous is not None:
+            old=previous.lanes[0]
+            step=note.pitch-previous.pitch
+            if abs(step)<.5:
+                if lane!=old:report["same_pitch_held"]+=1
+                lane=old
+            elif step>0 and lane<old:
+                lane=old;report["direction_fixed"]+=1
+            elif step<0 and lane>old:
+                lane=old;report["direction_fixed"]+=1
+            if tempo.beat_at(note.start)-tempo.beat_at(previous.start)<.3 and abs(lane-old)>2:
+                lane=old+2*(1 if lane>old else -1);report["jumps_capped"]+=1
+            note.lanes=(lane,)
+        previous=note
+    return result,report

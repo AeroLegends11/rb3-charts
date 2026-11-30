@@ -8,7 +8,7 @@ import traceback
 from .model import Options, save_json
 from .audio import decode, fingerprint, separate, read_mono, write_padded_audio, detect_chart_profile
 from .timing import analyze_tempo
-from .transcribe import pitched, neural_drums, import_gm_drums, electronic_bass_events, band_guitar_lead_events
+from .transcribe import pitched, neural_drums, import_gm_drums, electronic_bass_events, band_guitar_lead_events, band_bass_events
 from .chart import map_pitched, clean, reductions, overdrive, align_drum_activations, enforce_playability, analyze_patterns, refine_band_guitar, conform_expert_to_reference, stabilize_repeated_phrases
 from .midi import write_midi
 from .validate import validate, report_text
@@ -16,7 +16,7 @@ from .export import write_import, compile_rb3, find_onyx
 from .preview import create_preview
 from .assessment import assess_chart, write_song_review_notes, write_batch_review
 from .events import write_event_trace
-from .phrases import select_lead_phrases, author_guitar_phrases
+from .phrases import select_lead_phrases, author_guitar_phrases, author_bass_contour
 from .regression import (
     compute_regression_metrics,
     git_state,
@@ -219,6 +219,14 @@ def generate(options: Options, progress=print):
                             f"Guitar lead focus resolved {focus.get('groups_resolved',0)} ambiguous onset groups "
                             f"and removed {focus.get('sequential_outliers_removed',0)} unsupported sequential pitch spikes."
                         )
+                    elif resolved_profile=="band" and instrument=="bass":
+                        log("Selecting the bass contour from ambiguous pitched candidates")
+                        raw,lead_focus[instrument]=band_bass_events(stem,raw,60/tempo.bpm)
+                        focus=lead_focus[instrument]
+                        warnings.append(
+                            f"Bass focus resolved {focus.get('groups_resolved',0)} ambiguous onset groups "
+                            f"and removed {focus.get('sequential_outliers_removed',0)} unsupported sequential pitch spikes."
+                        )
                 save_json(folder/"analysis"/f"{instrument}-transcription.json",raw)
                 notes=map_pitched(raw,instrument,
                                   "electronic_lead" if resolved_profile=="electronic" and instrument=="guitar" else "range",
@@ -251,6 +259,8 @@ def generate(options: Options, progress=print):
             if instrument=="guitar":
                 notes,phrase_authoring[instrument]=author_guitar_phrases(notes,tempo)
                 _record_stage_snapshot(stage_snapshots,instrument,"after_author_guitar_phrases",notes)
+            if resolved_profile=="band" and instrument in ("bass","keys"):
+                notes,phrase_authoring[instrument]=author_bass_contour(notes,tempo)
             removed=playability[instrument]["removed"]
             if removed:
                 warnings.append(f"{instrument}: playability gate removed {removed} crowded attacks; retained {playability[instrument]['after']} with a peak four-second density of {playability[instrument]['peak_four_second_nps']:.2f}/s.")
@@ -495,6 +505,8 @@ def replay_cached(folder, output=None, progress=print, compile=False, onyx=None)
         if instrument=="guitar":
             notes,phrase_authoring[instrument]=author_guitar_phrases(notes,tempo)
             _record_stage_snapshot(stage_snapshots,instrument,"after_author_guitar_phrases",notes)
+        if resolved_profile=="band" and instrument in ("bass","keys"):
+            notes,phrase_authoring[instrument]=author_bass_contour(notes,tempo)
         charts[instrument]=reductions(notes,instrument,tempo)
         if instrument=="guitar":
             _record_reduction_snapshot(stage_snapshots,instrument,charts[instrument])

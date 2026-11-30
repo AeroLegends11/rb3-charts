@@ -30,6 +30,11 @@ def main():
     replay.add_argument("--output",type=Path,default=None,help="Destination root for the replay run folder")
     replay.add_argument("--onyx",type=Path)
     replay.add_argument("--compile",action="store_true",help="Compile replay output with Onyx/Magma after validation")
+    compare=sub.add_parser("compare-runs",help="Compare Expert charts of two generated run folders per instrument")
+    compare.add_argument("baseline",type=Path)
+    compare.add_argument("candidate",type=Path)
+    compare.add_argument("--instruments",nargs="+",choices=["guitar","bass","keys"],default=["guitar","bass","keys"])
+    compare.add_argument("--difficulty",choices=["easy","medium","hard","expert"],default="expert")
     reference=sub.add_parser("analyze-reference",help="Learn style statistics from finished Rock Band MIDI charts")
     reference.add_argument("folder",type=Path)
     reference.add_argument("--output",type=Path,default=Path("reference")/"style-profile.json")
@@ -63,6 +68,13 @@ def main():
         except (OSError,ValueError) as exc:
             parser.error(str(exc))
         print(f"Saved {destination}. Review before sharing; nothing was uploaded.")
+        return 0
+    if args.command=="compare-runs":
+        from .compare import compare_runs
+        for instrument,m in compare_runs(args.baseline,args.candidate,args.instruments,args.difficulty).items():
+            print(f"{instrument}: F1 {m['onset_f1']:.3f} lane-exact {m['lane_exact_on_matched']:.3f} contour {m['contour_agreement']:.3f} "
+                  f"attacks {m['reference']['attacks']}->{m['candidate']['attacks']} chord share {m['reference']['chord_share']:.2f}->{m['candidate']['chord_share']:.2f} "
+                  f"max same-lane run {m['reference']['max_same_lane_run']}->{m['candidate']['max_same_lane_run']}")
         return 0
     from .pipeline import generate,batch,package_existing,replay_cached
     if args.command=="analyze-reference":
