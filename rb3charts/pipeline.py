@@ -191,6 +191,14 @@ def generate(options: Options, progress=print):
                 else:
                     notes=clean(neural_drums(stem,options.confidence,options.device,log,folder/"analysis"),instrument)
                     warnings.append("ADTOF distinguishes kick, snare, tom, hi-hat and cymbal. Tom height and ride versus crash remain simplified; Pro Drum markers need listening review.")
+            elif (options.model_paths or {}).get(instrument):
+                from .training.infer import chart_from_stems
+                log(f"Writing {instrument} with trained chart model {options.model_paths[instrument]}")
+                raw=[]
+                notes=clean(chart_from_stems(options.model_paths[instrument],
+                                             {name:stems[name] for name in ("drums","bass","guitar","piano","other") if stems.get(name)},
+                                             tempo,instrument,seed=0),instrument)
+                warnings.append(f"{instrument}: written by trained model {Path(options.model_paths[instrument]).name} (seed 0); review by listening.")
             else:
                 if resolved_profile=="electronic" and instrument in ("guitar","bass"):
                     source_names=("other","piano","guitar") if instrument=="guitar" else ("bass","other")
@@ -245,21 +253,21 @@ def generate(options: Options, progress=print):
                                                            phrase_aware=instrument=="guitar")
             if instrument=="guitar":
                 _record_stage_snapshot(stage_snapshots,instrument,"after_enforce_playability",notes)
-            if resolved_profile=="band" and instrument in ("guitar","bass","keys"):
+            if resolved_profile=="band" and instrument in ("guitar","bass","keys") and not (options.model_paths or {}).get(instrument):
                 notes,reference_conformance[instrument]=conform_expert_to_reference(notes,tempo,instrument)
                 if instrument=="guitar":
                     _record_stage_snapshot(stage_snapshots,instrument,"after_conform_expert_to_reference",notes)
-            if resolved_profile=="band" and instrument=="guitar":
+            if resolved_profile=="band" and instrument=="guitar" and not (options.model_paths or {}).get(instrument):
                 # Smooth the final playable shapes after corpus conformance;
                 # chord simplification can itself create new single-note moves.
                 notes=refine_band_guitar(notes,tempo)
                 _record_stage_snapshot(stage_snapshots,instrument,"after_refine_band_guitar",notes)
                 notes,pattern_stabilization[instrument]=stabilize_repeated_phrases(notes,tempo,instrument)
                 _record_stage_snapshot(stage_snapshots,instrument,"after_stabilize_repeated_phrases",notes)
-            if instrument=="guitar":
+            if instrument=="guitar" and not (options.model_paths or {}).get(instrument):
                 notes,phrase_authoring[instrument]=author_guitar_phrases(notes,tempo)
                 _record_stage_snapshot(stage_snapshots,instrument,"after_author_guitar_phrases",notes)
-            if resolved_profile=="band" and instrument in ("bass","keys"):
+            if resolved_profile=="band" and instrument in ("bass","keys") and not (options.model_paths or {}).get(instrument):
                 notes,phrase_authoring[instrument]=author_bass_contour(notes,tempo)
             removed=playability[instrument]["removed"]
             if removed:

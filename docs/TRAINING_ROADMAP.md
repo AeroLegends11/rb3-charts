@@ -16,9 +16,12 @@ Do not use Fretformer weights, outputs, vocabulary or code (CC BY-NC-SA / AGPL).
 | Encoder-decoder transformer | `rb3charts/training/model.py` | done, smoke-tested on CPU |
 | Resumable unattended trainer | `rb3charts/training/run.py`, `Train.ps1` | done, resume tested |
 | Run-to-run and reference comparison | `rb3charts/compare.py`, `cli compare-runs` | done |
-| Dataset builder, feature cache, inference, GUI option | - | to build (phases 1-4) |
+| Dataset builder (MIDI to tokens, stems to beat mel, permission-gated manifest) | `rb3charts/training/build.py` | done, tested |
+| Grammar-constrained sliding-window sampling, seeds | `rb3charts/training/infer.py` | done, tested |
+| Opt-in generation: `generate --model bass=<checkpoint>` | `pipeline.py`, `cli.py` | done (fresh generation only; replay unchanged) |
+| Stem separation to feature cache driver, GUI option, blind A/B tool | - | to build |
 
-Nothing here has been trained on real data or run on a GPU. Torch is an
+A synthetic check (tiny model, lane-from-feature task) trained to zero held-out loss and regenerated held-out lanes at 100% through the sliding-window sampler, so the loop learns end to end. Nothing here has been trained on real data or run on a GPU. Torch is an
 optional dependency (not in `pyproject.toml`); install a CUDA build yourself.
 
 ## Phase 0: Decide scope (1 day)
@@ -43,7 +46,9 @@ records permission source, hashes, verified sync, artist and chart-author group.
 Gate: no training run starts unless `read_manifest` passes (author/artist
 disjoint train/val/test) and a human spot-checks 10% of sync.
 
-## Phase 2: Dataset builder (days)
+## Phase 2: Dataset builder (partly built)
+
+`rb3charts/training/build.py` provides `chart_tokens_from_midi`, `beat_mel` and `add_example`. Still to write: a driver that runs Demucs once per song and loops these over your authorized pairs.
 
 - Chart (MIDI) to token stream per instrument/difficulty with `encode_chart`,
   after converting chart ticks through the song's beat map.

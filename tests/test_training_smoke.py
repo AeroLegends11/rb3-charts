@@ -44,3 +44,28 @@ def test_training_runs_resumes_and_checkpoints(tmp_path):
     first = torch.load(out/"last.pt", weights_only=False)["step"]
     main(args[:args.index("--total-steps")]+["--total-steps", "9"]+args[args.index("--total-steps")+2:])
     assert torch.load(out/"last.pt", weights_only=False)["step"] > first
+
+
+def test_grammar_mask_never_allows_invalid_orders():
+    from rb3charts.chart_tokens import BEAT, EOS, NOTE_BASE, POS_BASE, SUS_BASE
+    from rb3charts.training.infer import allowed_tokens
+    after_beat = allowed_tokens([BEAT], 1, 4)
+    assert not after_beat[NOTE_BASE:SUS_BASE].any() and after_beat[POS_BASE]
+    after_pos = allowed_tokens([BEAT, POS_BASE+5], 1, 4)
+    assert after_pos[NOTE_BASE:SUS_BASE].all() and not after_pos[BEAT]
+    finished = allowed_tokens([BEAT, POS_BASE+5, NOTE_BASE], 4, 4)
+    assert finished[EOS] and not finished[BEAT]
+
+
+def test_generate_notes_produces_valid_sorted_notes(tmp_path):
+    from rb3charts.training.model import ChartModel
+    from rb3charts.training.infer import generate_notes
+    torch.manual_seed(0)
+    model = ChartModel(2*8*4, d_model=32, max_beats=40, max_tokens=64).eval()
+    mel = np.random.default_rng(0).normal(size=(40, 2, 8, 4)).astype("float32")
+    tempo = TempoMap([i*.5 for i in range(60)])
+    a = generate_notes(model, mel, tempo, "bass", window_beats=16, overlap=2, seed=3)
+    b = generate_notes(model, mel, tempo, "bass", window_beats=16, overlap=2, seed=3)
+    assert [(n.start, n.lanes) for n in a] == [(n.start, n.lanes) for n in b]
+    assert all(0 <= l < 5 for n in a for l in n.lanes)
+    assert all(n.end > n.start for n in a)

@@ -68,6 +68,7 @@ class Options:
     confidence: float = 0.35
     onyx: Path | None = None
     compile: bool = True
+    model_paths: dict | None = None  # instrument -> trained chart model checkpoint (opt-in)
 
 def save_json(path, data):
     Path(path).parent.mkdir(parents=True, exist_ok=True)

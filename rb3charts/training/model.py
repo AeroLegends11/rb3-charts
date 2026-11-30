@@ -32,7 +32,7 @@ class ChartModel(nn.Module):
         memory = self.embed_features(feats)+self.beat_pos(torch.arange(feats.shape[1], device=feats.device))
         memory = self.encoder(memory, src_key_padding_mask=feat_pad_mask)
         x = self.tok(tokens)*self.scale+self.tok_pos(torch.arange(tokens.shape[1], device=tokens.device))
-        causal = nn.Transformer.generate_square_subsequent_mask(tokens.shape[1], device=tokens.device)
+        causal = torch.triu(torch.ones(tokens.shape[1], tokens.shape[1], dtype=torch.bool, device=tokens.device), 1)
         x = self.decoder(x, memory, tgt_mask=causal, tgt_is_causal=True,
                          tgt_key_padding_mask=(tokens == PAD), memory_key_padding_mask=feat_pad_mask)
         return self.out(x)
