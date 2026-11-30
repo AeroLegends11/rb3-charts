@@ -46,6 +46,33 @@ records permission source, hashes, verified sync, artist and chart-author group.
 Gate: no training run starts unless `read_manifest` passes (author/artist
 disjoint train/val/test) and a human spot-checks 10% of sync.
 
+## Open data you can use without asking anyone
+
+No README in this repo lists a large song set (the only reference material is
+21 Harmonix charts, chart-only, evaluation use). Licenses below come from a
+research pass from memory and **must be re-verified on each official page**.
+
+| Source | License | Use |
+|---|---|---|
+| Slakh2100 (zenodo 4599666) | CC BY 4.0 | Best fit: aligned stems and MIDI incl. guitar, bass, piano. Synthesized audio, so a domain gap; Lakh song-copyright is unclear. |
+| GuitarSet (zenodo 3371780) | CC BY 4.0 (verify) | Real guitar fine-tuning and validation (3 h). |
+| FMA, MTG-Jamendo, Internet Archive | per-track CC | Unlabeled audio; keep only CC0 / BY / BY-SA. Pseudo-label or pretrain. |
+| MedleyDB, MoisesDB, MAESTRO, MUSDB18 | NC or research-only | Private evaluation only; avoid if the model may go public. |
+| DadaGP, Lakh MIDI, GAPS | unclear | Review before any use. |
+
+There is no open-licensed Clone Hero/YARG/Rock Band chart dataset. Do not scrape
+community charts or commercial audio.
+
+**Permanent "farm":** `rb3charts/training/farm.py` gates by license (CC0, BY,
+BY-SA only; NC/ND/unknown rejected), skips items already collected, and appends
+a ledger (source, license URL, SHA-256) so anything can be traced or removed.
+`collect_jamendo` is the first collector (network calls injected; check Jamendo's
+API fields and terms before running it on a schedule). Add Internet Archive and
+FMA collectors the same way. `rb3charts/training/midi_lanes.py` turns aligned
+MIDI (Slakh) into five-lane weak labels deterministically (rule version
+`midi-lanes-1`). Treat these as pretraining data: weak, synthetic, and different
+from human-authored charts, so fine-tune and judge on human charts and playtests.
+
 ## Phase 2: Dataset builder (partly built)
 
 `rb3charts/training/build.py` provides `chart_tokens_from_midi`, `beat_mel` and `add_example`. Still to write: a driver that runs Demucs once per song and loops these over your authorized pairs.
