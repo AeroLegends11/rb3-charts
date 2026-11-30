@@ -47,3 +47,17 @@ Lead guitar is the quality baseline. Train guitar alongside bass/keys, but:
 3. Adopt a guitar model only if it matches or beats the heuristic on onset F1, lane/contour agreement and
    run/density statistics, AND the user prefers it in listening. Otherwise leave guitar on heuristics.
 4. Fine-tuning data from real charts is what may improve guitar; Slakh pretraining alone will not.
+
+## Building the 100-song set (private track)
+The user supplies the songs; do not download or acquire music. Good candidates are songs the user already owns
+(purchased audio, discs, DLC) with a chart they already have or made (Rock Band style `notes.mid`).
+Aim for variety: roughly 100 songs, 60+ different artists, mixed genres/tempos, and songs where bass and keys
+actually have charted parts. Keys examples are scarce, so prioritise songs with real keys parts.
+1. Copy `docs/pairs.example.csv` to `data\private\pairs.csv`; one row per song. `permission` is required text
+   (e.g. "Owned copy; private research use only"). `offset_seconds` is optional audio-to-chart shift.
+2. Build: `python -m rb3charts.training.library data\private\pairs.csv data\private`
+   It separates stems (Demucs), checks chart-to-audio sync and skips songs that fail, splits by artist
+   (80/10/10), and appends to `data\private\manifest.jsonl`. Report the skipped list to the user.
+3. Pretrain on Slakh first, then fine-tune: `python -m rb3charts.training.run data\private\manifest.jsonl runs\private-v1 --init-from runs\open-pretrain\best.pt --lr 5e-5`
+4. Leave it running with `Train.ps1`; it resumes after interruptions. Evaluate each checkpoint with `eval --split test`.
+Guitar, bass and keys are all trained from the same songs and judged by the lead-guitar gate above.

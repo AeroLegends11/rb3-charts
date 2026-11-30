@@ -55,3 +55,25 @@ def test_lane_mapping_is_transposition_invariant_and_deterministic(tmp_path):
     notes, instrument, _ = decode_chart(a, TempoMap([float(i) for i in range(40)]))
     assert instrument == "bass" and len(notes) == 24
     assert all(len(n.lanes) == 1 for n in notes) and len({n.lanes[0] for n in notes}) >= 4
+
+
+def test_library_split_is_by_artist_and_sync_detects_shift(tmp_path):
+    import numpy as np
+    from rb3charts.training.library import read_pairs, split_for, sync_offset
+    assert split_for("Some Band") == split_for(" some band ")
+    csv_path = tmp_path/"pairs.csv"
+    csv_path.write_text("audio,chart,artist,title,permission\na.mp3,a.mid,X,Y,\n", encoding="utf-8")
+    try:
+        read_pairs(csv_path)
+        raise AssertionError("missing permission should fail")
+    except ValueError:
+        pass
+    sr = 22050
+    y = np.zeros(sr*40, "float32")
+    times = np.arange(1.0, 38.0, 0.5)
+    for t in times:
+        y[int(t*sr):int(t*sr)+200] = 1.0
+    shift, ratio = sync_offset(y, times)
+    assert abs(shift) <= 0.02 and ratio > 1.05
+    shift, _ = sync_offset(y, times-0.2)
+    assert abs(shift-0.2) <= 0.02
