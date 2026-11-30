@@ -57,3 +57,7 @@ htmlcov/
 *.onnx
 # Generated desktop screenshot; may contain local paths.
 /docs/gui-preview.png
+
+# Local training data and weights
+/data/
+/runs/

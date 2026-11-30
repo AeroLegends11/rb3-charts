@@ -31,3 +31,19 @@ Nothing here has been run on real audio or a GPU. Report what actually ran.
 ## Questions to ask the user, not assume
 - Path to Slakh2100; GPU model; any owned or authorized audio/chart pairs.
 - Where the user's earlier AutoChart/Fretformer integration lives, if anywhere (it is not in this repo).
+
+## Decision: private-use track (user's choice, 2026-11-30)
+The user accepts the legal gray area for personal use and will remove anything that draws a complaint.
+- Songs/charts the user supplies may train a personal model. Keep that data and its weights under
+  `data/private/` and `runs/private-*` (gitignored). Never commit, push or share them.
+- Keep a separate open-data-only track (Slakh, Jamendo CC) in `runs/open-*` so a public release stays possible.
+- Never use Fretformer/AutoChart outputs as labels, even on the private track.
+- Record per-source provenance in each manifest so a source can be removed and the model retrained.
+
+## Lead guitar must not get worse
+Lead guitar is the quality baseline. Train guitar alongside bass/keys, but:
+1. Never switch guitar to a model by default. Use `--model guitar=...` only for comparison.
+2. Run `compare-runs` on the same held-out songs: heuristic guitar vs model guitar.
+3. Adopt a guitar model only if it matches or beats the heuristic on onset F1, lane/contour agreement and
+   run/density statistics, AND the user prefers it in listening. Otherwise leave guitar on heuristics.
+4. Fine-tuning data from real charts is what may improve guitar; Slakh pretraining alone will not.
