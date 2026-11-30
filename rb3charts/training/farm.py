@@ -68,3 +68,29 @@ def collect_jamendo(client_id, folder, fetch_json, download, *, limit=50, allowe
         added.append(row)
         time.sleep(sleep)
     return added
+
+
+def main(argv=None):
+    """``python -m rb3charts.training.farm jamendo <folder> --client-id ID`` (safe to schedule)."""
+    import argparse
+    import urllib.request
+    p = argparse.ArgumentParser(description=main.__doc__)
+    p.add_argument("source", choices=["jamendo"])
+    p.add_argument("folder", type=Path)
+    p.add_argument("--client-id", required=True)
+    p.add_argument("--limit", type=int, default=50)
+    a = p.parse_args(argv)
+
+    def fetch_json(url):
+        with urllib.request.urlopen(url, timeout=60) as response:
+            return json.load(response)
+
+    def download(url, path):
+        urllib.request.urlretrieve(url, path)
+
+    added = collect_jamendo(a.client_id, a.folder, fetch_json, download, limit=a.limit)
+    print(f"Added {len(added)} new CC-licensed tracks to {a.folder}")
+
+
+if __name__ == "__main__":
+    main()

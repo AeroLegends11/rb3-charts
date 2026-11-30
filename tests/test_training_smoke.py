@@ -69,3 +69,32 @@ def test_generate_notes_produces_valid_sorted_notes(tmp_path):
     assert [(n.start, n.lanes) for n in a] == [(n.start, n.lanes) for n in b]
     assert all(0 <= l < 5 for n in a for l in n.lanes)
     assert all(n.end > n.start for n in a)
+
+
+def test_slakh_build_and_eval_round_trip(tmp_path):
+    import mido, soundfile as sf, yaml
+    from rb3charts.training.slakh import build_slakh, midi_beats
+    from rb3charts.training.data import read_manifest
+    from rb3charts.training.eval import evaluate_rows
+    from rb3charts.training.model import ChartModel
+    sr = 22050
+    for split, name in (("train", "Track00001"), ("validation", "Track00002")):
+        t = tmp_path/"slakh"/split/name
+        (t/"stems").mkdir(parents=True); (t/"MIDI").mkdir()
+        y = (np.random.default_rng(1).normal(size=sr*6)*.1).astype("float32")
+        for f in (t/"mix.flac", t/"stems"/"S00.flac", t/"stems"/"S01.flac"):
+            sf.write(f, y, sr)
+        (t/"metadata.yaml").write_text(yaml.safe_dump({"stems": {"S00": {"inst_class": "Bass"}, "S01": {"inst_class": "Drums"}}}))
+        midi = mido.MidiFile(ticks_per_beat=480)
+        track = mido.MidiTrack([mido.MetaMessage("set_tempo", tempo=500000, time=0)])
+        for i, pitch in enumerate([40, 43, 45, 47, 45, 43, 40, 38]*2):
+            track.append(mido.Message("note_on", note=pitch, velocity=90, time=0 if i == 0 else 240))
+            track.append(mido.Message("note_off", note=pitch, velocity=0, time=240))
+        midi.tracks.append(track); midi.save(t/"MIDI"/"S00.mid")
+    assert midi_beats(tmp_path/"slakh/train/Track00001/MIDI/S00.mid", 6.0)[2] == pytest.approx(1.0)
+    rows = build_slakh(tmp_path/"slakh", tmp_path/"out", instruments=("bass",))
+    assert {r["split"] for r in rows} == {"train", "val"} and all(r["instrument"] == "bass" for r in rows)
+    read_manifest(tmp_path/"out"/"manifest.jsonl")
+    model = ChartModel(6*80*32, d_model=32, max_beats=200, max_tokens=64).eval()
+    report = evaluate_rows(model, [r for r in rows if r["split"] == "val"], window_beats=8, overlap=1)
+    assert report["bass"]["songs"] == 1 and 0 <= report["bass"]["onset_f1"] <= 1

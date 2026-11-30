@@ -73,6 +73,27 @@ MIDI (Slakh) into five-lane weak labels deterministically (rule version
 `midi-lanes-1`). Treat these as pretraining data: weak, synthetic, and different
 from human-authored charts, so fine-tune and judge on human charts and playtests.
 
+## Working order with the tools that now exist
+
+```powershell
+# 1. Pretrain on Slakh2100 (download from zenodo.org/records/4599666)
+python -c "from rb3charts.training.slakh import build_slakh; build_slakh(r'D:\slakh2100', r'data\slakh', limit=300)"
+.\Train.ps1 -Manifest data\slakh\manifest.jsonl -Out runs\pretrain-v1
+# 2. Score held-out Slakh tracks (and later human charts)
+python -m rb3charts.training.eval data\slakh\manifest.jsonl runs\pretrain-v1\best.pt --split test
+# 3. Fine-tune on real/human data (GuitarSet, your own charts) from the pretrained weights
+python -m rb3charts.training.run data\real\manifest.jsonl runs\finetune-v1 --init-from runs\pretrain-v1\best.pt --lr 5e-5
+# 4. Use it
+python -m rb3charts.cli generate song.mp3 --model bass=runs\finetune-v1\best.pt
+# 5. Compare against heuristics on the same song
+python -m rb3charts.cli compare-runs <heuristic_run> <model_run>
+```
+
+Scheduled open-audio collection: `Farm.ps1` (Jamendo, CC0/BY/BY-SA only).
+Build Slakh features with `build_slakh`; it keeps Slakh's own splits and writes
+the manifest the trainer reads. Re-run `eval` after every change and keep the
+JSON reports so regressions show up; change one thing per run (data, size, lr).
+
 ## Phase 2: Dataset builder (partly built)
 
 `rb3charts/training/build.py` provides `chart_tokens_from_midi`, `beat_mel` and `add_example`. Still to write: a driver that runs Demucs once per song and loops these over your authorized pairs.

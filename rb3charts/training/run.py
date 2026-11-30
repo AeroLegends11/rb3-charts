@@ -74,6 +74,7 @@ def main(argv=None):
     p.add_argument("--eval-batches", type=int, default=50)
     p.add_argument("--device", default="auto")
     p.add_argument("--d-model", type=int, default=384)
+    p.add_argument("--init-from", type=Path, default=None, help="Start a fresh run from a pretrained checkpoint (fine-tuning)")
     args = p.parse_args(argv)
 
     device = "cuda" if args.device == "auto" and torch.cuda.is_available() else ("cpu" if args.device == "auto" else args.device)
@@ -94,6 +95,10 @@ def main(argv=None):
         optimizer.load_state_dict(state["optimizer"])
         step, best, rng_state = state["step"], state["best_val_loss"], state["rng"]
         print(f"Resumed at step {step}")
+    elif args.init_from:
+        init = torch.load(args.init_from, map_location=device, weights_only=False)
+        model.load_state_dict(init["model"])
+        print(f"Initialized from {args.init_from}")
     rng = np.random.default_rng(args.seed+step)
     if rng_state is not None:
         rng.bit_generator.state = rng_state
