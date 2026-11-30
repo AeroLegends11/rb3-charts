@@ -61,3 +61,22 @@ actually have charted parts. Keys examples are scarce, so prioritise songs with 
 3. Pretrain on Slakh first, then fine-tune: `python -m rb3charts.training.run data\private\manifest.jsonl runs\private-v1 --init-from runs\open-pretrain\best.pt --lr 5e-5`
 4. Leave it running with `Train.ps1`; it resumes after interruptions. Evaluate each checkpoint with `eval --split test`.
 Guitar, bass and keys are all trained from the same songs and judged by the lead-guitar gate above.
+
+## Path B: user downloads ~100 songs with no existing charts (generated pseudo-charts)
+User's instruction: they download the songs, Codex generates charts for all of them, then those charts feed the trainer.
+1. User puts the audio in `input\` (audio they obtained and may use privately). Do not download music yourself.
+2. Generate charts with this repo's own engine only: `python -m rb3charts.cli batch input --no-compile`
+   (check `--help` for exact options). Do NOT use any AutoChart/Fretformer output for these labels, even if the
+   user's local integration exists; if the guitar chart came from it, exclude guitar from training.
+3. Filter: keep only songs/instruments whose `assessment` result passes without listening-review flags.
+   Report how many songs were kept per instrument.
+4. Add a row per kept song to `data\private\pairs.csv`. `chart` = the run's chart MIDI; `audio` = the audio the
+   chart is aligned to (the run may use padded audio; if the sync check fails, set `offset_seconds` or use the
+   run's padded WAV). `permission` must say: "Owned/downloaded copy; private research use; PSEUDO-LABEL from rb3charts heuristics".
+5. Build and train as in the section above, in a separate folder (`data\private-pseudo`, `runs\pseudo-*`) so
+   pseudo-labelled data is never mixed with human charts without the user's say-so.
+
+Honest expectation, tell the user: charts written by our own heuristics teach the model to imitate those heuristics.
+That gives consistency and a starting point, not better musical judgment. Real gains need human-made charts
+(Path A) or the held-out `compare-runs` and listening checks showing the model beats the heuristic. Keep the
+heuristic as the default until it does.
