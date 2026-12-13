@@ -124,3 +124,34 @@ def test_trace_distinguishes_detection_role_and_gameplay_decisions(tmp_path):
     assert trace["events"][-1]["classification"] == "derived"
     assert trace["events"][0]["expert_notes"][0]["start"] == .51
     assert (tmp_path/"guitar-event-trace.csv").is_file()
+
+
+def test_trace_distinguishes_merged_ancestry_from_surviving_pitch(tmp_path):
+    rows=[dict(candidate(1,pitch=51,source_id="low"),accepted=True),
+          dict(candidate(1.02,pitch=63,source_id="riff"),accepted=True)]
+    save_json(tmp_path/"guitar-guitar-events.json",{"events":rows})
+    selected=[candidate(1,pitch=51,source_id="low+riff")]
+    write_event_trace(tmp_path,"guitar",selected,[
+        Note(1,1.15,(1,),pitch=51,source_id="low+riff"),
+    ])
+    trace=json.loads((tmp_path/"guitar-event-trace.json").read_text())
+    events={event["source_id"]:event for event in trace["events"]}
+    assert set(events)=={"low","riff"}
+    assert events["low"]["selection_representation"]=="same_pitch"
+    assert events["riff"]["outcome"]=="expert"
+    assert events["riff"]["selection_representation"]=="revoiced"
+    assert events["riff"]["expert_representation"]=="revoiced"
+    assert events["riff"]["selected_events"][0]["pitch"]==51
+    assert trace["representation_counts"]["expert_representation"]["revoiced"]==1
+
+
+def test_trace_attributes_merged_candidate_removal_to_gameplay_not_role(tmp_path):
+    rows=[dict(candidate(1,pitch=51,source_id="low"),accepted=True),
+          dict(candidate(1.02,pitch=63,source_id="riff"),accepted=True)]
+    save_json(tmp_path/"guitar-guitar-events.json",{"events":rows})
+    write_event_trace(tmp_path,"guitar",[
+        candidate(1,pitch=51,source_id="low+riff"),
+    ],[])
+    trace=json.loads((tmp_path/"guitar-event-trace.json").read_text())
+    assert {event["outcome"] for event in trace["events"]}=={"mapping_or_playability_filtered"}
+    assert {event["source_id"] for event in trace["events"]}=={"low","riff"}

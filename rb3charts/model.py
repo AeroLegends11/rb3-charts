@@ -68,7 +68,14 @@ class Options:
     confidence: float = 0.35
     onyx: Path | None = None
     compile: bool = True
-
+    guitar_audio: Path | None = None
+    guitar_channel: str | None = None
+    experimental_guitar_voice: bool = False
+    guitar_generator: str = "current"
+    fretformer_autochart: Path | None = None
+    fretformer_models: Path | None = None
+    fretformer_seed: int = 17
+    fretformer_preset: str = "standard"
 def save_json(path, data):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(json.dumps(data, indent=2, ensure_ascii=False, default=lambda x: asdict(x) if hasattr(x, "__dataclass_fields__") else str(x)), encoding="utf-8")

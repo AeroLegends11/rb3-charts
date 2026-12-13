@@ -138,7 +138,15 @@ def write_event_trace(folder, instrument, selected, expert):
     from pathlib import Path
     from .model import save_json
     folder = Path(folder)
-    selected_ids = {event["source_id"] for event in selected}
+    selected_by_source = defaultdict(list)
+    for event in selected:
+        for source_id in event["source_id"].split("+"):
+            if source_id:
+                selected_by_source[source_id].append({
+                    "start":event["start"],"end":event["end"],
+                    "pitch":event["pitch"],"source_id":event["source_id"],
+                })
+    selected_ids = set(selected_by_source)
     final = defaultdict(list)
     for note in expert:
         for source_id in note.source_id.split("+"):
@@ -150,12 +158,27 @@ def write_event_trace(folder, instrument, selected, expert):
     detected_ids = {event["source_id"] for event in rows}
     # Gameplay-generated pulses are not mislabeled as audio detections.
     for event in selected:
-        if event["source_id"] not in detected_ids:
-            rows.append(dict(event, accepted=True, classification="derived",
-                             reason="created by role interpretation, not a detected candidate"))
+        for source_id in event["source_id"].split("+"):
+            if source_id and source_id not in detected_ids:
+                rows.append(dict(event,source_id=source_id,accepted=True,classification="derived",
+                                 reason="created by role interpretation, not a detected candidate"))
+                detected_ids.add(source_id)
     for event in rows:
         source_id = event["source_id"]
+        event["selected_events"] = selected_by_source.get(source_id,[])
         event["expert_notes"] = final.get(source_id, [])
+        for key,representations in (
+            ("selection_representation",event["selected_events"]),
+            ("expert_representation",event["expert_notes"]),
+        ):
+            event[key]=(
+                "not_retained" if not representations else
+                "same_pitch" if any(
+                    row.get("pitch") is not None
+                    and abs(float(row["pitch"])-float(event["pitch"]))<1e-6
+                    for row in representations
+                ) else "revoiced"
+            )
         event["outcome"] = ("expert" if event["expert_notes"] else
                             "detection_rejected" if not event["accepted"] else
                             "role_filtered" if source_id not in selected_ids else
@@ -163,13 +186,20 @@ def write_event_trace(folder, instrument, selected, expert):
     rows.sort(key=lambda event: (event["start"], event["pitch"], event["source_id"]))
     save_json(folder / f"{instrument}-event-trace.json", {
         "score_kind": "heuristic_not_probability",
+        "representation_scope":"source ancestry and pitch identity are distinct; revoicing is diagnostic, not automatically an error",
+        "representation_counts":{
+            stage:dict(Counter(event[stage] for event in rows))
+            for stage in ("selection_representation","expert_representation")
+        },
         "outcomes": dict(Counter(event["outcome"] for event in rows)), "events": rows})
     fields = ["source_id", "start", "end", "pitch", "confidence", "classification",
               "reason", "outcome", "model_onset_strength", "attack_strength",
-              "rms", "beat_alignment", "repeated_phrase", "evidence_score", "expert_notes"]
+              "rms", "beat_alignment", "repeated_phrase", "evidence_score",
+              "selection_representation","expert_representation","selected_events","expert_notes"]
     with (folder / f"{instrument}-event-trace.csv").open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
         for event in rows:
             writer.writerow(dict(event, **event.get("evidence", {}),
+                                 selected_events=json.dumps(event["selected_events"]),
                                  expert_notes=json.dumps(event["expert_notes"])))

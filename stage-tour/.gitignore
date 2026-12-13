@@ -1,0 +1,15 @@
+__pycache__/
+artifacts/
+tools/
+backups/
+runtime/bin/
+runtime/obj/
+!runtime/synthetic.wav
+runtime/*.dll
+local-settings.json
+control-backups/
+library-tests/bin/
+library-tests/obj/
+auto-export-state/
+metadata-state/
+catalog-state/

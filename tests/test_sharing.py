@@ -30,21 +30,37 @@ def test_export_includes_project_and_diagnostics_but_not_private_files(tmp_path)
         assert excluded not in text
 
 
-def test_missing_oversized_invalid_and_linked_files_are_explicit(tmp_path):
+def test_missing_oversized_invalid_files_are_explicit(tmp_path):
     project=tmp_path/"project"
     project.mkdir()
     (project/"README.md").write_bytes(b"x"*(MAX_FILE_BYTES+1))
     outside=tmp_path/"private.txt"
     outside.write_text("PRIVATE_TARGET",encoding="utf-8")
-    (project/"pyproject.toml").symlink_to(outside)
     run=tmp_path/"run"
     run.mkdir()
     (run/"result.json").write_text("invalid json",encoding="utf-8")
     destination=tmp_path/"share.txt"
     export_chatgpt(destination,run,project_root=project)
     text=destination.read_text(encoding="utf-8")
-    assert "exceeds" in text and "link outside" in text and "invalid text/JSON" in text
+    assert "exceeds" in text and "invalid text/JSON" in text
     assert "PRIVATE_TARGET" not in text
+
+
+def test_links_and_outside_paths_are_excluded(tmp_path):
+    from rb3charts.sharing import _read_section
+    project=tmp_path/"project"
+    project.mkdir()
+    outside=tmp_path/"private.txt"
+    outside.write_text("PRIVATE_TARGET")
+    assert "link outside" in _read_section(project,"../private.txt")
+    try:
+        (project/"pyproject.toml").symlink_to(outside)
+    except OSError as exc:
+        if getattr(exc,"winerror",None)==1314:
+            pytest.skip("Windows symlink privilege unavailable; traversal guard checked separately")
+        raise
+    text=_read_section(project,"pyproject.toml")
+    assert "link outside" in text and "PRIVATE_TARGET" not in text
 
 
 def test_export_does_not_overwrite_existing_file(tmp_path):

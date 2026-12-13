@@ -1,0 +1,18 @@
+# Stage Tour Music for Windows
+
+Download **Stage-Tour-Music-Windows.zip** from the [Windows prerelease](https://github.com/AeroLegends11/rb3-charts/releases/tag/stage-tour-v0.3.0-preview.1). GitHub's automatic source archives omit the compiled plugin.
+
+You need 64-bit Windows, your own Steam copy of Stage Tour, internet access and [Python 3.12 or 3.11](https://www.python.org/downloads/windows/) with the Windows py launcher. Extract the ZIP to a permanent writable folder. Keep it there so the game's F8 shortcut can find it.
+
+1. Double-click **1 Setup.cmd**. It creates a local Python environment and downloads dependencies and Onyx. Wait for the setup complete message.
+2. Close Stage Tour and run **2 Install Mod.cmd**. Select the folder containing StageTour.exe if asked. This installs the custom library plugin and BepInEx IL2CPP build 793 if needed. First launch may take several minutes.
+3. Open **3 Stage Tour Music.cmd**. Search by artist, filter by charter, or use **Import files** for a single-song Clone Hero archive or Xbox RB3 package. Use your own Rhythmverse account for member downloads.
+4. Restart Stage Tour after adding songs. Press F8 in a menu to browse. Choose Arcade 5-Lane to play.
+
+Difficulty is rated out of 7. Imported charts repeat Expert guitar across all difficulty selections. Skipping open notes changes the playable part and preserves the original source. Some hosts limit downloads and some charts require manual conversion. See the [catalog guide](stage-tour/CATALOG.md).
+
+**Optional Guitar Hero Controls.cmd** edits Classic bindings and saves a backup. Close the game first. Original Autochart requires [separate setup](docs/FRETFORMER_INTEGRATION.md). Advanced RB3 generation uses Setup.ps1 and Git. The numbered setup covers catalog and file imports.
+
+Share the original release link. Your working folder accumulates local settings, music and download history. No songs, game files, models or account data are bundled.
+
+Developers can build stage-tour/runtime/StageTourBridge.csproj in Release with STAGE_TOUR_ROOT set to a game installation containing BepInEx core and generated interop assemblies. The installer also accepts the build under runtime/bin/Release/net6.0.

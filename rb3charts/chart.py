@@ -7,6 +7,18 @@ from .model import Note
 
 ELECTRONIC_SUSTAIN_SECONDS = 0.09
 BAND_SUSTAIN_SECONDS = 0.22
+BAND_GUITAR_SUSTAIN_SECONDS = 0.35
+
+
+def _legalize_expert_guitar_chord(lanes):
+    lanes = list(lanes)
+    if len(lanes) == 3 and 0 in lanes and 4 in lanes:
+        if 3 in lanes:
+            lanes = [1 if lane == 0 else lane for lane in lanes]
+        else:
+            lanes = [3 if lane == 4 else lane for lane in lanes]
+    return tuple(sorted(set(lanes)))
+
 
 def _reference_style(key):
     path=Path(__file__).resolve().parents[1]/"reference"/"style-profile.json"
@@ -14,10 +26,7 @@ def _reference_style(key):
     try:return json.loads(path.read_text(encoding="utf-8")).get("styles",{}).get(key,{})
     except (OSError,ValueError):return {}
 
-def map_pitched(events, instrument, style="range", sustain_threshold=None):
-    if not events:
-        return []
-    # A stable song-wide pitch dictionary makes recurring riffs deterministic.
+def _pitch_lane_mapping(events, style):
     pitches = sorted(set(n["pitch"] for n in events))
     if style=="electronic_lead":
         weights={p:sum(n["confidence"]*max(0.06,min(0.5,n["end"]-n["start"])) for n in events if n["pitch"]==p) for p in pitches}
@@ -47,15 +56,75 @@ def map_pitched(events, instrument, style="range", sustain_threshold=None):
             for fraction in (.2,.4,.6,.8):
                 boundaries.append(pitches[int(np.searchsorted(cumulative,cumulative[-1]*fraction,side="left"))])
             mapping={p:int(np.searchsorted(boundaries,p,side="left")) for p in pitches}
-    sustain_threshold=sustain_threshold if sustain_threshold is not None else (ELECTRONIC_SUSTAIN_SECONDS if style=="electronic_lead" else BAND_SUSTAIN_SECONDS)
+    return mapping
+
+
+def _pitched_attack_groups(events):
     groups = []
     for event in events:
         if groups and event["start"]-groups[-1][0]["start"] <= 0.030:
             groups[-1].append(event)
         else:
             groups.append([event])
-    notes = []
+    return groups
+
+
+def _guitar_mapping_contexts(groups, tempo):
+    contexts = []
+    previous_kind = None
     for group in groups:
+        start = min(event["start"] for event in group)
+        kind = len({event["pitch"] for event in group}) > 1
+        boundary = kind != previous_kind
+        if contexts:
+            previous = contexts[-1][-1]
+            beat = tempo.beat_at(start)
+            period = tempo.seconds_at(beat + 1) - tempo.seconds_at(beat)
+            boundary |= start - max(event["end"] for event in previous) > period * .75
+        if not contexts or boundary:
+            contexts.append([])
+        contexts[-1].append(group)
+        previous_kind = kind
+    return contexts
+
+
+def guitar_mapping_contexts(events, tempo):
+    """Source-only mapping regions bounded by rests and polyphony changes."""
+    groups = _pitched_attack_groups(events)
+    return [
+        [event for group in context for event in group]
+        for context in _guitar_mapping_contexts(groups, tempo)
+    ]
+
+
+def map_pitched(
+    events, instrument, style="range", sustain_threshold=None, *,
+    local_context=False, tempo=None,
+):
+    if local_context and (instrument != "guitar" or style != "range" or tempo is None):
+        raise ValueError("Local pitch mapping requires Band Guitar events and a TempoMap")
+    if not events:
+        return []
+    groups = _pitched_attack_groups(events)
+    if local_context:
+        mappings = []
+        for context in _guitar_mapping_contexts(groups, tempo):
+            mapping = _pitch_lane_mapping(
+                [event for group in context for event in group], style
+            )
+            mappings.extend([mapping] * len(context))
+    else:
+        mappings = [_pitch_lane_mapping(events, style)] * len(groups)
+    sustain_threshold = sustain_threshold if sustain_threshold is not None else (
+        ELECTRONIC_SUSTAIN_SECONDS
+        if style == "electronic_lead"
+        else BAND_GUITAR_SUSTAIN_SECONDS
+        if instrument == "guitar"
+        else BAND_SUSTAIN_SECONDS
+    )
+    notes = []
+    for group_index, group in enumerate(groups):
+        mapping = mappings[group_index]
         if instrument == "bass":
             # Harmonic overtones should not become bass chords.
             strongest = max(e["confidence"] for e in group)
@@ -63,8 +132,41 @@ def map_pitched(events, instrument, style="range", sustain_threshold=None):
         else:
             group = sorted(group, key=lambda e:e["confidence"], reverse=True)[:3]
         lanes = tuple(sorted(set(mapping[e["pitch"]] for e in group)))
+        if instrument == "guitar":
+            lanes = _legalize_expert_guitar_chord(lanes)
         start = min(e["start"] for e in group)
         end = min(e["end"] for e in group)
+        if instrument == "guitar" and any(e.get("lead_focus_corrected") for e in group):
+            end = start + 0.065
+        if instrument == "guitar":
+            attack_strengths = [
+                e["evidence"]["attack_strength"]
+                for e in group
+                if "attack_strength" in e.get("evidence", {})
+            ]
+            unsupported_sustain = (
+                bool(attack_strengths) and max(attack_strengths) <= .005
+            )
+            rapid_weak_attack = False
+            if group_index:
+                previous_group = groups[group_index - 1]
+                previous_start = previous_group[0]["start"]
+                repeated_pitch = bool(
+                    {e["pitch"] for e in group}
+                    & {e["pitch"] for e in previous_group}
+                )
+                weak_attack = (
+                    bool(attack_strengths)
+                    and max(attack_strengths) < (.15 if repeated_pitch else .08)
+                )
+                rapid_weak_attack = (
+                    0 < start - previous_start <= .25 and weak_attack
+                )
+            if (
+                end - start >= sustain_threshold
+                and (unsupported_sustain or rapid_weak_attack)
+            ):
+                end = start + 0.065
         # Preserve brief audible electronic decays. Only normalize events too
         # short to draw or play as a meaningful sustain.
         if end-start < sustain_threshold:
@@ -137,10 +239,80 @@ def analyze_patterns(notes, tempo, instrument):
             "recurring_pattern_families":len(groups),
             "recurring_pattern_occurrences":sum(len(row[2]) for row in groups),
             "pattern_supported_attacks":len(supported),"top_patterns":[]}
+    repeatable_families = 0
+    repeatable_occurrences = 0
+    consistent_fingering_occurrences = 0
+    if instrument != "drums":
+        for _, _, occurrences in groups:
+            exact_pitch_groups = {}
+            for occurrence in occurrences:
+                pitch_shape = tuple(
+                    round(float(note.pitch), 3)
+                    for note in occurrence[1]
+                )
+                exact_pitch_groups.setdefault(
+                    pitch_shape, []
+                ).append(occurrence)
+            for repeated in exact_pitch_groups.values():
+                if len(repeated) < 2:
+                    continue
+                lane_shapes = [
+                    tuple(tuple(note.lanes) for note in phrase)
+                    for _, phrase in repeated
+                ]
+                counts = Counter(lane_shapes)
+                repeatable_families += 1
+                repeatable_occurrences += len(repeated)
+                consistent_fingering_occurrences += max(counts.values())
+        report.update({
+            "repeatable_fingering_families": repeatable_families,
+            "repeatable_fingering_occurrences": repeatable_occurrences,
+            "consistent_fingering_occurrences":
+                consistent_fingering_occurrences,
+            "repeatable_fingering_ratio": round(
+                consistent_fingering_occurrences
+                / max(1, repeatable_occurrences),
+                4,
+            ),
+        })
     for signature,rhythm,occurrences in groups[:12]:
         shape=signature if instrument=="drums" else signature[0]
-        report["top_patterns"].append({"shape":shape,"beat_gaps":rhythm,"occurrences":len(occurrences),
-                                       "source_times":[round(phrase[0].start,3) for _,phrase in occurrences[:8]]})
+        pattern = {
+            "shape":shape,
+            "beat_gaps":rhythm,
+            "occurrences":len(occurrences),
+            "source_times":[round(phrase[0].start,3) for _,phrase in occurrences[:8]],
+        }
+        if instrument != "drums":
+            exact_pitch_groups = {}
+            for occurrence in occurrences:
+                pitch_shape = tuple(
+                    round(float(note.pitch), 3) for note in occurrence[1]
+                )
+                exact_pitch_groups.setdefault(pitch_shape, []).append(occurrence)
+            lane_variants = 1
+            mismatch_times = []
+            exact_pitch_repetitions = 0
+            for repeated in exact_pitch_groups.values():
+                if len(repeated) < 2:
+                    continue
+                exact_pitch_repetitions += len(repeated)
+                lane_shapes = [
+                    tuple(tuple(note.lanes) for note in phrase)
+                    for _, phrase in repeated
+                ]
+                counts = Counter(lane_shapes)
+                majority = max(counts, key=lambda lanes: (counts[lanes], lanes))
+                lane_variants = max(lane_variants, len(counts))
+                mismatch_times.extend(
+                    round(phrase[0].start, 3)
+                    for (_, phrase), lanes in zip(repeated, lane_shapes)
+                    if lanes != majority
+                )
+            pattern["exact_pitch_repetitions"] = exact_pitch_repetitions
+            pattern["lane_variants"] = lane_variants
+            pattern["lane_mismatch_times"] = sorted(mismatch_times)[:8]
+        report["top_patterns"].append(pattern)
     if instrument!="drums":
         comparisons=agreements=flattened=0
         motions=[]
@@ -378,10 +550,8 @@ def refine_band_guitar(notes,tempo):
             # Expert but is intentionally rare; use the adjacent 1-4 shape.
             if len(lanes)==2:
                 lanes=[0,3]
-            elif 3 not in lanes:
-                lanes=[3 if lane==4 else lane for lane in lanes]
             else:
-                lanes=[1 if lane==0 else lane for lane in lanes]
+                lanes=list(_legalize_expert_guitar_chord(lanes))
         stable_pitch=section_pitch_counts.get(section,{}).get(note.pitch,0)>1
         if not stable_pitch and len(lanes)==1 and refined and len(refined[-1].lanes)==1:
             previous=refined[-1]
@@ -429,6 +599,100 @@ def _reduce_fast_hard_eighths(notes,tempo):
         run.append(note)
     flush()
     return result
+
+
+def _preserve_hard_contour_anchors(expert,hard,tempo,spacing):
+    result=list(hard)
+    runs=[]
+    run=[]
+
+    def finish():
+        if len(run)>=5:
+            pitches=[note.pitch for note in run if note.pitch is not None]
+            if (
+                len(pitches)==len(run)
+                and len(set(pitches))>=3
+                and max(pitches)-min(pitches)>=4
+            ):
+                runs.append(list(run))
+
+    for note in result:
+        same_lane=(
+            len(note.lanes)==1
+            and run
+            and note.lanes==run[-1].lanes
+            and tempo.beat_at(note.start)-tempo.beat_at(run[-1].start)<=.75
+        )
+        if same_lane:
+            run.append(note)
+            continue
+        finish()
+        run=[note] if len(note.lanes)==1 else []
+    finish()
+    for collapsed in runs:
+        lane=collapsed[0].lanes[0]
+        selected_ids={note.source_id for note in result}
+        alternatives=[
+            note for note in expert
+            if collapsed[0].start<=note.start<=collapsed[-1].start
+            and len(note.lanes)==1
+            and note.lanes[0]!=lane
+            and note.source_id not in selected_ids
+        ]
+        swaps=max(1,len(collapsed)//3)
+        anchor_spacing=max(.32,spacing*.84)
+        while swaps and alternatives:
+            choices=[]
+            for alternative in alternatives:
+                available=[note for note in collapsed if note in result]
+                for target in available:
+                    if alternative.confidence+.05<target.confidence:
+                        continue
+                    trial=sorted(
+                        [note for note in result if note is not target]
+                        +[alternative],
+                        key=lambda note:note.start,
+                    )
+                    index=trial.index(alternative)
+                    previous=trial[index-1] if index else None
+                    following=trial[index+1] if index+1<len(trial) else None
+                    if (
+                        (previous is not None and
+                         tempo.beat_at(alternative.start)
+                         -tempo.beat_at(previous.start)<anchor_spacing)
+                        or
+                        (following is not None and
+                         tempo.beat_at(following.start)
+                         -tempo.beat_at(alternative.start)<anchor_spacing)
+                    ):
+                        continue
+                    local=[
+                        note.pitch for note in trial
+                        if collapsed[0].start<=note.start<=collapsed[-1].start
+                        and note.pitch is not None
+                    ]
+                    choices.append((
+                        (
+                            max(local)-min(local),
+                            abs(alternative.lanes[0]-lane),
+                            alternative.confidence,
+                            -abs(alternative.start-target.start),
+                        ),
+                        alternative,
+                        target,
+                    ))
+            if not choices:
+                break
+            _,alternative,replacement=max(
+                choices,key=lambda choice:choice[0]
+            )
+            result.remove(replacement)
+            result.append(alternative)
+            result.sort(key=lambda note:note.start)
+            alternatives.remove(alternative)
+            swaps-=1
+    return result
+
 
 def conform_expert_to_reference(notes,tempo,instrument):
     """Bring ambiguous generated details inside finished-chart style bands."""
@@ -485,19 +749,31 @@ def enforce_playability(notes, instrument, tempo, profile="band", phrase_aware=F
     Confidence, grid alignment and detected sustain duration choose survivors.
     """
     if not notes:
-        return [],{"before":0,"after":0,"removed":0,"holds":0,"peak_four_second_nps":0.0,"minimum_gap_ms":None}
+        return [],{"before":0,"after":0,"removed":0,"holds":0,"peak_four_second_nps":0.0,
+                   "minimum_gap_ms":None,"removal_attribution":{
+                       "per_beat_cap":{"count":0,"samples":[],"events":[]},
+                       "spacing_rejected_later":{"count":0,"samples":[],"events":[]},
+                       "spacing_replaced_earlier":{"count":0,"samples":[],"events":[]},
+                       "cleanup_merged_or_dropped":{"count":0,"samples":[],"events":[]},
+                   },"removal_attribution_schema_version":1}
     beat_period=float(np.median(np.diff(tempo.beats)))
     pitched=instrument in ("guitar","bass","keys")
     if profile=="electronic" and pitched:
         per_beat=2
         minimum_gap=beat_period/4
     elif profile=="band" and pitched:
-        per_beat=3
-        minimum_gap=beat_period/6
+        per_beat=4
+        minimum_gap=beat_period/8
     else:
         per_beat=4
         minimum_gap=beat_period/8
-    sustain_threshold=ELECTRONIC_SUSTAIN_SECONDS if profile=="electronic" else BAND_SUSTAIN_SECONDS
+    sustain_threshold = (
+        ELECTRONIC_SUSTAIN_SECONDS
+        if profile == "electronic"
+        else BAND_GUITAR_SUSTAIN_SECONDS
+        if instrument == "guitar"
+        else BAND_SUSTAIN_SECONDS
+    )
     _,motif_groups=_motif_groups(notes,tempo,instrument)
     motif_bonus={}
     for _,_,occurrences in motif_groups:
@@ -509,6 +785,27 @@ def enforce_playability(notes, instrument, tempo, profile="band", phrase_aware=F
         grid=1-abs(beat*4-round(beat*4))/.5
         duration=note.end-note.start
         return note.confidence+max(0,grid)*0.10+(0.18 if duration>=sustain_threshold else 0)+(0.08 if duration>=0.35 else 0)+motif_bonus.get(note.source_id,0)
+    def diagnostic(note):
+        beat=float(tempo.beat_at(note.start))
+        return {
+            "source_id":note.source_id,
+            "start":round(float(note.start),6),
+            "beat":round(beat,4),
+            "confidence":round(float(note.confidence),4),
+            "priority":round(float(priority(note)),4),
+            "sixteenth_grid_alignment":round(
+                max(0.0,1-abs(beat*4-round(beat*4))/.5),4
+            ),
+            "duration_ms":round(float(note.end-note.start)*1000,3),
+            "sustain_supported":bool(note.end-note.start>=sustain_threshold),
+            "motif_supported":bool(note.source_id in motif_bonus),
+        }
+    removal_rows={
+        "per_beat_cap":[],
+        "spacing_rejected_later":[],
+        "spacing_replaced_earlier":[],
+        "cleanup_merged_or_dropped":[],
+    }
     bins={}
     for note in notes:
         bins.setdefault(int(np.floor(tempo.beat_at(note.start))),[]).append(note)
@@ -516,17 +813,22 @@ def enforce_playability(notes, instrument, tempo, profile="band", phrase_aware=F
     for group in bins.values():
         ranked=sorted(group,key=priority,reverse=True)
         chosen=ranked[:per_beat]
-        # A clearly recurring fast riff may use the fourth sixteenth-note
-        # attack. Isolated candidates do not receive that exception.
-        if profile=="band" and pitched and len(ranked)>per_beat:
-            patterned=next((note for note in ranked[per_beat:] if note.source_id in motif_bonus),None)
-            if patterned is not None:chosen.append(patterned)
+        if phrase_aware and instrument=="guitar" and profile=="band":
+            # Fast picked or hammer-on figures may carry six supported attacks
+            # per beat. Require recurring-riff evidence for every attack beyond
+            # the ordinary four-note Band allowance.
+            chosen.extend(note for note in ranked[per_beat:]
+                          if note.source_id in motif_bonus and len(chosen)<6)
         if phrase_aware and instrument=="guitar" and profile=="electronic":
             # Expert repeated figures may contain four real attacks per beat.
             # Preserve supported members rather than replacing the whole rule
             # with an unrestricted density increase.
             chosen.extend(note for note in ranked[per_beat:]
                           if note.source_id in motif_bonus and len(chosen)<4)
+        chosen_ids={id(note) for note in chosen}
+        removal_rows["per_beat_cap"].extend(
+            diagnostic(note) for note in ranked if id(note) not in chosen_ids
+        )
         retained.extend(chosen)
     retained.sort(key=lambda note:note.start)
     spaced=[]
@@ -538,10 +840,33 @@ def enforce_playability(notes, instrument, tempo, profile="band", phrase_aware=F
             local_period=tempo.seconds_at(beat+1)-tempo.seconds_at(beat)
             required_gap=local_period/6
         if spaced and note.start-spaced[-1].start<required_gap:
-            if priority(note)>priority(spaced[-1]):spaced[-1]=note
+            if priority(note)>priority(spaced[-1]):
+                removed=spaced[-1]
+                row=diagnostic(removed)
+                row["replaced_by_source_id"]=note.source_id
+                row["gap_ms"]=round(float(note.start-removed.start)*1000,3)
+                removal_rows["spacing_replaced_earlier"].append(row)
+                spaced[-1]=note
+            else:
+                row=diagnostic(note)
+                row["blocked_by_source_id"]=spaced[-1].source_id
+                row["gap_ms"]=round(float(note.start-spaced[-1].start)*1000,3)
+                removal_rows["spacing_rejected_later"].append(row)
             continue
         spaced.append(note)
     result=clean(spaced,instrument)
+    result_components={
+        component
+        for note in result
+        for component in str(note.source_id).split("+")
+        if component
+    }
+    for note in spaced:
+        components={
+            component for component in str(note.source_id).split("+") if component
+        }
+        if components and not components.issubset(result_components):
+            removal_rows["cleanup_merged_or_dropped"].append(diagnostic(note))
     starts=np.asarray([n.start for n in result])
     gaps=np.diff(starts)
     peak=0
@@ -552,7 +877,7 @@ def enforce_playability(notes, instrument, tempo, profile="band", phrase_aware=F
         peak=max(peak,right-left)
     report={"before":len(notes),"after":len(result),"removed":len(notes)-len(result),
             "max_attacks_per_beat":per_beat,"minimum_allowed_gap_ms":round(minimum_gap*1000,3),
-            "recurring_riff_fourth_attack_allowed":bool(profile=="band" and pitched),
+            "band_sixteenth_note_attacks_allowed":bool(profile=="band" and pitched),
             "minimum_gap_ms":round(float(gaps.min()*1000),3) if len(gaps) else None,
             "peak_four_second_nps":round(peak/4,3),
             "recurring_pattern_families":len(motif_groups),
@@ -560,14 +885,42 @@ def enforce_playability(notes, instrument, tempo, profile="band", phrase_aware=F
             "sustain_threshold_ms":round(sustain_threshold*1000),
             "holds":sum(n.end-n.start>=sustain_threshold for n in result),
             "longest_hold_seconds":round(max((n.end-n.start for n in result),default=0),3)}
+    def summarize(rows):
+        if not rows:
+            return {"count":0}
+        return {
+            "count":len(rows),
+            "motif_supported":sum(row["motif_supported"] for row in rows),
+            "sustain_supported":sum(row["sustain_supported"] for row in rows),
+            "confidence_median":round(float(np.median(
+                [row["confidence"] for row in rows]
+            )),4),
+            "priority_median":round(float(np.median(
+                [row["priority"] for row in rows]
+            )),4),
+            "sixteenth_grid_alignment_median":round(float(np.median(
+                [row["sixteenth_grid_alignment"] for row in rows]
+            )),4),
+            "samples":sorted(rows,key=lambda row:row["start"])[:12],
+            "events":sorted(rows,key=lambda row:row["start"]),
+        }
+    report["removal_attribution"]={
+        reason:summarize(rows) for reason,rows in removal_rows.items()
+    }
+    report["removal_attribution_schema_version"]=1
     report["phrase_aware_guitar"]=bool(phrase_aware and instrument=="guitar")
-    report["supported_phrase_attacks_per_beat"]=4 if phrase_aware and instrument=="guitar" else per_beat
+    report["supported_phrase_attacks_per_beat"]=(
+        6 if phrase_aware and instrument=="guitar" and profile=="band"
+        else 4 if phrase_aware and instrument=="guitar"
+        else per_beat
+    )
     return result,report
 
 def reductions(expert, instrument, tempo):
     charts = {"expert": expert}
     parent = expert
-    for difficulty, spacing, max_lanes, chord_size in [("hard",0.46,5,2), ("medium",0.95,4,2), ("easy",1.90,3,1)]:
+    hard_spacing=0.38 if instrument=="guitar" else 0.46
+    for difficulty, spacing, max_lanes, chord_size in [("hard",hard_spacing,5,2), ("medium",0.95,4,2), ("easy",1.90,3,1)]:
         candidates = []
         last_beat = -100.0
         for n in parent:
@@ -594,6 +947,10 @@ def reductions(expert, instrument, tempo):
             last_beat = beat
         if difficulty=="hard" and instrument in ("guitar","bass","keys"):
             candidates=_reduce_fast_hard_eighths(candidates,tempo)
+            if instrument=="guitar":
+                candidates=_preserve_hard_contour_anchors(
+                    expert,candidates,tempo,hard_spacing
+                )
             normalized=[]
             for note in candidates:
                 lanes=list(note.lanes)

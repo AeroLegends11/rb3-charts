@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <GameRoot Condition="'$(GameRoot)' == ''">$(STAGE_TOUR_ROOT)</GameRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(GameRoot)\BepInEx\core\*.dll" Exclude="$(GameRoot)\BepInEx\core\dobby.dll"><Private>false</Private></Reference>
+    <Reference Include="$(GameRoot)\BepInEx\interop\*.dll"><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>
